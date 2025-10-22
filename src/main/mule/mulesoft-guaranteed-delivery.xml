@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:os="http://www.mulesoft.org/schema/mule/os" xmlns:db="http://www.mulesoft.org/schema/mule/db"
+	xmlns:jms="http://www.mulesoft.org/schema/mule/jms"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/jms http://www.mulesoft.org/schema/mule/jms/current/mule-jms.xsd
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd">
+	<http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config" doc:id="122295b5-3a74-4416-a8ac-0599c6af58b8">
+		<http:listener-connection host="0.0.0.0" port="8081" />
+	</http:listener-config>
+	<db:config name="Database_Config" doc:name="Database Config" doc:id="ee6bfd68-f53a-4499-b60d-06c74d96a47f" >
+		<db:generic-connection url="jdbc:postgresql://localhost:5432/database" driverClassName="org.postgresql.Driver" user="postgres" />
+	</db:config>
+	<jms:config name="JMS_Config" doc:name="JMS Config" doc:id="30e184f3-ea08-49e6-a031-792f854d1c1d" >
+		<jms:active-mq-connection >
+			<jms:factory-configuration brokerUrl="tcp://localhost:61616" />
+		</jms:active-mq-connection>
+	</jms:config>
+	<os:object-store name="process_store" doc:name="Object store" doc:id="4c7af9f7-bcfc-4565-9248-2929e7e2bc77" maxEntries="100" entryTtl="5" entryTtlUnit="HOURS"/>
+	<flow name="mulesoft-guaranteed-delivery-main" doc:id="94ed5f1d-ec09-4a53-999d-fdcd2d5a488a" >
+		<http:listener doc:name="Listener" doc:id="cff93381-d4ee-492f-bbb5-342cd28e754d" config-ref="HTTP_Listener_config" path="/api/process"/>
+		<jms:publish doc:id="9dc18b36-fc67-4873-9f95-2b1f4bdd712f" config-ref="JMS_Config" persistentDelivery="true" timeToLive="5" timeToLiveUnit="HOURS" destination="Process">
+		</jms:publish>
+		<logger level="INFO" doc:name="Logger" doc:id="76da51e8-0f22-4558-ae42-13261182c67a" message="Message Received - Message ID #[correlationId]"/>
+		<ee:transform doc:name="Transform Message" doc:id="6b597343-1ac1-4d43-96a5-a6099f442b82" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+	"status": "Success",
+	"message": "Request received. Background process"
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</flow>
+	<flow name="mulesoft-guaranteed-delivery-consumer" doc:id="44754066-7d68-4a13-8a25-2f8d59c2ea13" >
+		<jms:listener doc:name="On New Message" doc:id="3fabd126-6bb0-4e9f-9837-bdea249978f5" config-ref="JMS_Config" destination="Process">
+			<jms:consumer-type >
+				<jms:queue-consumer />
+			</jms:consumer-type>
+			<jms:response persistentDelivery="true" timeToLive="5" timeToLiveUnit="HOURS" />
+		</jms:listener>
+		<try doc:name="Try" doc:id="bfffe920-4f99-4988-a56a-7b80b612ff37" >
+			<db:insert doc:id="2d615398-940f-46f6-bd71-5defb49ea684" config-ref="Database_Config">
+			<db:sql><![CDATA[INSERT INTO PROCESS (JSON) VALUES (:data)]]></db:sql>
+			<db:input-parameters><![CDATA[#[{ data: write(payload, "application/json") }]]]></db:input-parameters>
+		</db:insert>
+			<logger level="INFO" doc:name="Logger" doc:id="f62de695-cf0c-45f7-88a2-b18d2c5b128f" message="Message processed #[correlationId]" />
+			<error-handler >
+				<on-error-propagate enableNotifications="true" logException="true" doc:name="On Error Propagate" doc:id="43a78563-d9fe-40ba-82db-899f2f19d628" >
+					<os:store doc:id="862a5cf2-198c-4709-91d0-f02ab12e1289" objectStore="process_store" key="#[correlationId]" doc:name="Process Store"/>
+				</on-error-propagate>
+			</error-handler>
+		</try>
+	</flow>
+	<flow name="mulesoft-guaranteed-errors" doc:id="59ac0360-6752-47f7-8866-8bf5a21c8dfc" >
+		<http:listener doc:name="Listener" doc:id="eee8683a-c52d-47b4-ad47-df7e2eb6b33b" config-ref="HTTP_Listener_config" path="/api/process/errors" allowedMethods="GET"/>
+		<os:retrieve-all doc:name="Retrieve all" doc:id="5bb91d47-b75a-49a9-93cc-950f0215c982" objectStore="process_store"/>
+		<ee:transform doc:name="Transform Message" doc:id="9a690f4c-ca13-4090-b3df-5b852dc74071" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+payload]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</flow>
+	<flow name="mulesoft-guaranteed-clear-errors" doc:id="fea5c282-ace4-4d20-a6b0-e3475415fd6c" >
+		<http:listener doc:name="Listener" doc:id="2b2960aa-8767-4036-a666-94902cdd7d12" config-ref="HTTP_Listener_config" path="/api/process/errors/clear" allowedMethods="DELETE"/>
+		<os:clear doc:name="Clear" doc:id="c255a909-3e2a-4257-8915-810645c7648b" objectStore="process_store"/>
+		<ee:transform doc:name="Transform Message" doc:id="6eec8b21-ffb4-4ff6-8928-c0352591137e" >
+			<ee:message >
+				<ee:set-payload ><![CDATA[%dw 2.0
+output application/json
+---
+{
+	"message": "Process Errors are clear"
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</flow>
+</mule>

@@ -1,0 +1,56 @@
+version: '3.8'
+services:
+  activemq:
+    image: apache/activemq-classic:latest
+    container_name: activemq
+    ports:
+      - "61616:61616" # OpenWire port
+      - "8161:8161"   # WebConsole port
+    volumes:
+      - activemq_data:/opt/activemq/data # Persist broker data
+      - activemq_log:/opt/activemq/log   # Persist logs
+    environment:
+      ACTIVEMQ_ADMIN_LOGIN: admin
+      ACTIVEMQ_ADMIN_PASSWORD: admin
+  postgres:
+    image: postgres:16
+    container_name: curso-mulesoft-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: database
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d payments_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - my_network  
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: curso-mulesoft-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: password
+    ports:
+      - "8080:80" # Map host port 8080 to container port 80
+    depends_on:
+      - postgres
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin      
+    networks:
+      - my_network 
+volumes:
+  activemq_data:
+  activemq_log:
+  postgres_data:
+  pgadmin_data:
+  
+# 
+networks:
+  my_network:
+    driver: bridge # Define a custom bridge network for inter-container communication
